@@ -6,6 +6,8 @@ import android.content.pm.PackageManager
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Color
+import android.util.Size
+import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
 import android.os.Bundle
@@ -27,6 +29,8 @@ import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
@@ -43,6 +47,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.Executors
 
 /** CameraX controls only: no fake ISO, shutter, codec, LUT or scopes controls. */
 class MainActivity : ComponentActivity() {
@@ -60,6 +65,10 @@ class MainActivity : ComponentActivity() {
     private lateinit var whiteBalanceButton: TextView
     private lateinit var autoExposureButton: TextView
     private lateinit var orientationButton: TextView
+    private lateinit var guideButton: TextView
+    private lateinit var histogramButton: TextView
+    private lateinit var guideOverlay: FrameGuideOverlay
+    private lateinit var histogramOverlay: HistogramOverlay
 
     private var camera: Camera? = null
     private var cameraProvider: ProcessCameraProvider? = null
@@ -79,6 +88,9 @@ class MainActivity : ComponentActivity() {
     private var selectedIso = 200
     private var selectedExposureTimeNs = 16_666_667L
     private var selectedWhiteBalance = CaptureRequest.CONTROL_AWB_MODE_AUTO
+    private var guideMode = 0 // 0 off, 1 thirds, 2 center, 3 safe area
+    private var histogramEnabled = false
+    private val analysisExecutor = Executors.newSingleThreadExecutor()
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -124,6 +136,13 @@ class MainActivity : ComponentActivity() {
             isClickable = false
         }
         root.addView(recordingFrame, FrameLayout.LayoutParams(-1, -1))
+
+        guideOverlay = FrameGuideOverlay(this).apply { setMode(guideMode) }
+        root.addView(guideOverlay, FrameLayout.LayoutParams(-1, -1))
+        histogramOverlay = HistogramOverlay(this).apply { visibility = View.GONE }
+        root.addView(histogramOverlay, FrameLayout.LayoutParams(dp(190), dp(92), Gravity.BOTTOM or Gravity.START).apply {
+            setMargins(dp(12), 0, 0, dp(60))
+        })
 
         // Barra superior fina: marca e estado da câmera sem roubar área do preview.
         val top = LinearLayout(this).apply {
@@ -246,6 +265,11 @@ class MainActivity : ComponentActivity() {
         })
         updateOrientationLabel()
 
+        guideButton = makeButton("GUIAS  •  DESLIGADAS") { cycleGuideMode() }
+        settingsPanel.addView(guideButton, LinearLayout.LayoutParams(-1, dp(30)).apply { topMargin = dp(4) })
+        histogramButton = makeButton("HISTOGRAMA  •  OFF") { toggleHistogram() }
+        settingsPanel.addView(histogramButton, LinearLayout.LayoutParams(-1, dp(30)).apply { topMargin = dp(4) })
+
         autoExposureButton = makeButton("VOLTAR AO AUTOMÁTICO") {
             manualExposureEnabled = false
             applyCameraControls()
@@ -339,6 +363,62 @@ class MainActivity : ComponentActivity() {
             setStroke(dp(1), 0x334B5563)
         }
 
+    private fun analyzeLuma(image: ImageProxy) {
+        val bins = IntArray(64)
+        try {
+            val plane = image.planes.firstOrNull() ?: return
+            val buffer = plane.buffer
+            val width = image.width
+            val height = image.height
+            val rowStep = (height / 48).coerceAtLeast(1)
+            val colStep = (width / 64).coerceAtLeast(1)
+            var samples = 0
+            var y = 0
+            while (y < height) {
+                var x = 0
+                while (x < width) {
+                    val index = y * plane.rowStride + x * plane.pixelStride
+                    if (index < buffer.limit()) {
+                        val luma = buffer.get(index).toInt() and 0xFF
+                        bins[(luma * 64 / 256).coerceIn(0, 63)]++
+                        samples++
+                    }
+                    x += colStep
+                }
+                y += rowStep
+            }
+            if (samples > 0) runOnUiThread {
+                if (::histogramOverlay.isInitialized && histogramEnabled) histogramOverlay.setHistogram(bins)
+            }
+        } catch (_: Exception) {
+            // Ignore an occasional frame that cannot be sampled; the analyzer must keep running.
+        } finally {
+            image.close()
+        }
+    }
+
+    private fun cycleGuideMode() {
+        guideMode = (guideMode + 1) % 4
+        guideOverlay.setMode(guideMode)
+        guideButton.text = when (guideMode) {
+            1 -> "GUIAS  •  TERÇOS"
+            2 -> "GUIAS  •  CENTRO"
+            3 -> "GUIAS  •  ÁREA SEGURA"
+            else -> "GUIAS  •  DESLIGADAS"
+        }
+    }
+
+    private fun toggleHistogram() {
+        histogramEnabled = !histogramEnabled
+        histogramOverlay.visibility = if (histogramEnabled) View.VISIBLE else View.GONE
+        histogramButton.text = if (histogramEnabled) "HISTOGRAMA  •  ON" else "HISTOGRAMA  •  OFF"
+    }
+
+    override fun onDestroy() {
+        analysisExecutor.shutdown()
+        super.onDestroy()
+    }
+
     private fun startCamera() {
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
@@ -366,7 +446,17 @@ class MainActivity : ComponentActivity() {
             val recorder = Recorder.Builder().setQualitySelector(qualitySelector).build()
             val capture = VideoCapture.withOutput(recorder)
             provider.unbindAll()
-            camera = provider.bindToLifecycle(this, selector, preview, capture)
+            val analysis = ImageAnalysis.Builder()
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .build()
+            analysis.setAnalyzer(analysisExecutor) { image -> analyzeLuma(image) }
+            camera = try {
+                provider.bindToLifecycle(this, selector, preview, capture, analysis)
+            } catch (analysisError: Exception) {
+                provider.unbindAll()
+                Toast.makeText(this, "Histograma indisponível nesta combinação de câmera.", Toast.LENGTH_SHORT).show()
+                provider.bindToLifecycle(this, selector, preview, capture)
+            }
             videoCapture = capture
             val range = camera?.cameraInfo?.exposureState?.exposureCompensationRange
             exposureMin = range?.lower ?: 0
