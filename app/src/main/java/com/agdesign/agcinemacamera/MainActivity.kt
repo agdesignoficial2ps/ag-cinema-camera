@@ -8,6 +8,7 @@ import android.os.Build
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Bitmap
 import android.util.Size
 import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCharacteristics
@@ -20,6 +21,7 @@ import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
@@ -51,6 +53,8 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.Executors
+import java.io.File
+import java.io.ByteArrayInputStream
 
 /** CameraX controls only: no fake ISO, shutter, codec, LUT or scopes controls. */
 class MainActivity : ComponentActivity() {
@@ -76,6 +80,12 @@ class MainActivity : ComponentActivity() {
     private lateinit var galleryButton: TextView
     private lateinit var guideOverlay: FrameGuideOverlay
     private lateinit var histogramOverlay: HistogramOverlay
+    private lateinit var processedPreview: ImageView
+    private lateinit var lutButton: TextView
+    private lateinit var assistButton: TextView
+    private var lutEnabled = false
+    private var activeLut: Lut3D? = null
+    private var assistMode = 0
 
     private var camera: Camera? = null
     private var cameraProvider: ProcessCameraProvider? = null
@@ -110,10 +120,37 @@ class MainActivity : ComponentActivity() {
             else statusText.text = "PERMISSÃO DE CÂMERA/ÁUDIO NEGADA"
         }
 
+    private val lutPicker =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) {
+                try {
+                    val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: throw IllegalStateException("Não foi possível ler o arquivo.")
+                    val parsed = Lut3D.parse(ByteArrayInputStream(bytes))
+                    File(filesDir, "ag_active_lut.cube").writeBytes(bytes)
+                    activeLut = parsed
+                    lutEnabled = true
+                    lutButton.text = "LUT 3D  •  ON"
+                    Toast.makeText(this, "LUT 3D carregada.", Toast.LENGTH_SHORT).show()
+                } catch (e: Exception) {
+                    lutEnabled = false
+                    activeLut = null
+                    Toast.makeText(this, e.message ?: "Arquivo LUT inválido.", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         applySavedOrientation()
         buildInterface()
+        runCatching {
+            val savedLut = File(filesDir, "ag_active_lut.cube")
+            if (savedLut.exists()) {
+                activeLut = savedLut.inputStream().use { Lut3D.parse(it) }
+                lutButton.text = "LUT 3D  •  OFF"
+            }
+        }
         if (hasPermissions()) startCamera()
         else permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
     }
@@ -138,6 +175,12 @@ class MainActivity : ComponentActivity() {
             scaleType = PreviewView.ScaleType.FILL_CENTER
         }
         root.addView(previewView, FrameLayout.LayoutParams(-1, -1))
+        processedPreview = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            visibility = View.GONE
+            setBackgroundColor(Color.BLACK)
+        }
+        root.addView(processedPreview, FrameLayout.LayoutParams(-1, -1))
 
         recordingFrame = View(this).apply {
             background = android.graphics.drawable.GradientDrawable().apply {
