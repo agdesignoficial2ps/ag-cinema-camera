@@ -4,27 +4,21 @@ import android.Manifest
 import android.content.ContentValues
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.hardware.camera2.CaptureRequest
 import android.os.Bundle
 import android.provider.MediaStore
 import android.view.Gravity
 import android.view.View
-import android.widget.Button
-import android.widget.FrameLayout
-import android.widget.LinearLayout
-import android.widget.TextView
+import android.widget.*
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.camera2.interop.Camera2CameraControl
+import androidx.camera.camera2.interop.CaptureRequestOptions
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.video.MediaStoreOutputOptions
-import androidx.camera.video.PendingRecording
-import androidx.camera.video.Quality
-import androidx.camera.video.QualitySelector
-import androidx.camera.video.Recorder
-import androidx.camera.video.Recording
-import androidx.camera.video.VideoCapture
-import androidx.camera.video.VideoRecordEvent
+import androidx.camera.video.*
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import java.text.SimpleDateFormat
@@ -36,15 +30,21 @@ class MainActivity : ComponentActivity() {
     private lateinit var recordButton: Button
     private lateinit var statusText: TextView
     private lateinit var recordingFrame: View
+    private lateinit var isoLabel: TextView
+    private lateinit var shutterLabel: TextView
     private var videoCapture: VideoCapture<Recorder>? = null
     private var activeRecording: Recording? = null
+    private var camera: Camera? = null
     private var isRecording = false
+    private var manualExposure = false
+    private var isoValue = 400
+    private var shutterIndex = 3
+    private val shutterDenominators = intArrayOf(24, 30, 60, 100, 125, 250, 500, 1000, 2000)
+    private val isoValues = intArrayOf(50, 64, 80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000, 1250, 1600, 2000, 2500, 3200, 4000, 5000, 6400, 8000, 10000, 12800)
 
-    private val permissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-            if (hasPermissions()) startCamera()
-            else statusText.text = "Permissões de câmera e áudio necessárias"
-        }
+    private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (hasPermissions()) startCamera() else statusText.text = "Permissões de câmera e áudio necessárias"
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,7 +53,7 @@ class MainActivity : ComponentActivity() {
         else permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
     }
 
-    private fun hasPermissions(): Boolean =
+    private fun hasPermissions() =
         ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED &&
         ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
@@ -64,9 +64,7 @@ class MainActivity : ComponentActivity() {
             scaleType = PreviewView.ScaleType.FILL_CENTER
         }
         root.addView(previewView, FrameLayout.LayoutParams(-1, -1))
-
         recordingFrame = View(this).apply {
-            setBackgroundColor(Color.TRANSPARENT)
             background = android.graphics.drawable.GradientDrawable().apply {
                 setColor(Color.TRANSPARENT)
                 setStroke(dp(5), Color.RED)
@@ -78,112 +76,174 @@ class MainActivity : ComponentActivity() {
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(12), dp(16), dp(12))
-            setBackgroundColor(0x99000000.toInt())
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            setBackgroundColor(0xCC080A0D.toInt())
         }
-        val brand = TextView(this).apply {
-            text = "AG  /  CINEMA CAMERA"
-            setTextColor(Color.WHITE)
-            textSize = 15f
-        }
+        top.addView(TextView(this).apply {
+            text = "AG  /  CINEMA CAMERA  •  PRO"
+            setTextColor(Color.WHITE); textSize = 15f
+        }, LinearLayout.LayoutParams(0, dp(42), 1f))
         statusText = TextView(this).apply {
-            text = "INICIALIZANDO CÂMERA"
-            setTextColor(Color.LTGRAY)
-            textSize = 11f
-            gravity = Gravity.END
+            text = "INICIALIZANDO CÂMERA"; setTextColor(0xFFB7C5D3.toInt())
+            textSize = 11f; gravity = Gravity.END
         }
-        top.addView(brand, LinearLayout.LayoutParams(0, dp(40), 1f))
-        top.addView(statusText, LinearLayout.LayoutParams(0, dp(40), 1f))
-        root.addView(top, FrameLayout.LayoutParams(-1, dp(64), Gravity.TOP))
+        top.addView(statusText, LinearLayout.LayoutParams(0, dp(42), 1f))
+        root.addView(top, FrameLayout.LayoutParams(-1, dp(58), Gravity.TOP))
 
-        val bottom = LinearLayout(this).apply {
+        val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(dp(16), dp(12), dp(16), dp(16))
-            setBackgroundColor(0x99000000.toInt())
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setBackgroundColor(0xE610141B.toInt())
         }
-        val info = TextView(this).apply {
-            text = "MODO VÍDEO  •  QUALIDADE MÁXIMA DISPONÍVEL"
-            setTextColor(Color.WHITE)
-            textSize = 11f
-            gravity = Gravity.CENTER
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val isoCol = controlColumn("ISO")
+        isoLabel = valueLabel("ISO 400")
+        isoCol.addView(isoLabel)
+        isoCol.addView(SeekBar(this).apply {
+            max = isoValues.lastIndex
+            progress = isoValues.indexOf(400)
+            setOnSeekBarChangeListener(seek { p ->
+                isoValue = isoValues[p]; isoLabel.text = "ISO " + isoValue; applyExposure()
+            })
+        })
+        row.addView(isoCol, LinearLayout.LayoutParams(0, -2, 1f))
+
+        val shutterCol = controlColumn("SHUTTER")
+        shutterLabel = valueLabel("1/100")
+        shutterCol.addView(shutterLabel)
+        shutterCol.addView(SeekBar(this).apply {
+            max = shutterDenominators.lastIndex
+            progress = shutterIndex
+            setOnSeekBarChangeListener(seek { p ->
+                shutterIndex = p
+                shutterLabel.text = "1/" + shutterDenominators[p]
+                applyExposure()
+            })
+        })
+        row.addView(shutterCol, LinearLayout.LayoutParams(0, -2, 1f))
+        panel.addView(row)
+
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val wb = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                listOf("WB AUTO", "DAYLIGHT", "CLOUDY", "TUNGSTEN", "FLUORESCENT"))
+            onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    applyWhiteBalance(position)
+                }
+            }
         }
-        recordButton = Button(this).apply {
-            text = "●  INICIAR GRAVAÇÃO"
-            setOnClickListener { toggleRecording() }
+        actions.addView(wb, LinearLayout.LayoutParams(0, dp(46), 1f))
+        val auto = Button(this).apply {
+            text = "AUTO EXP"
+            setOnClickListener {
+                manualExposure = !manualExposure
+                text = if (manualExposure) "MANUAL" else "AUTO EXP"
+                applyExposure()
+            }
         }
-        bottom.addView(info, LinearLayout.LayoutParams(-1, dp(28)))
-        bottom.addView(recordButton, LinearLayout.LayoutParams(dp(250), dp(54)))
-        root.addView(bottom, FrameLayout.LayoutParams(-1, dp(112), Gravity.BOTTOM))
+        actions.addView(auto)
+        recordButton = Button(this).apply { text = "● REC"; setOnClickListener { toggleRecording() } }
+        actions.addView(recordButton)
+        panel.addView(actions)
+        root.addView(panel, FrameLayout.LayoutParams(-1, dp(160), Gravity.BOTTOM))
         setContentView(root)
+    }
+
+    private fun controlColumn(title: String) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL; setPadding(dp(6), 0, dp(6), 0)
+        addView(TextView(this@MainActivity).apply { text = title; setTextColor(0xFF8FA4B8.toInt()); textSize = 10f })
+    }
+    private fun valueLabel(value: String) = TextView(this).apply {
+        text = value; setTextColor(Color.WHITE); textSize = 14f; setPadding(0, dp(3), 0, dp(2))
+    }
+    private fun seek(action: (Int) -> Unit) = object : SeekBar.OnSeekBarChangeListener {
+        override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) { if (fromUser) action(value) }
+        override fun onStartTrackingTouch(bar: SeekBar?) {}
+        override fun onStopTrackingTouch(bar: SeekBar?) {}
     }
 
     private fun startCamera() {
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
             val provider = future.get()
-            val preview = Preview.Builder().build().also {
-                it.setSurfaceProvider(previewView.surfaceProvider)
-            }
-            val recorder = Recorder.Builder()
-                .setQualitySelector(
-                    QualitySelector.fromOrderedList(listOf(Quality.UHD, Quality.FHD, Quality.HD, Quality.SD))
-                )
-                .build()
+            val preview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
+            val recorder = Recorder.Builder().setQualitySelector(
+                QualitySelector.fromOrderedList(listOf(Quality.UHD, Quality.FHD, Quality.HD, Quality.SD))
+            ).build()
             val capture = VideoCapture.withOutput(recorder)
             videoCapture = capture
             try {
                 provider.unbindAll()
-                provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, capture)
-                statusText.text = "CÂMERA PRONTA  •  AUTO"
-            } catch (e: Exception) {
-                statusText.text = "ERRO AO ABRIR CÂMERA"
-            }
+                camera = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, capture)
+                statusText.text = "CÂMERA PRONTA  •  PRO"
+                applyExposure()
+            } catch (_: Exception) { statusText.text = "ERRO AO ABRIR CÂMERA" }
         }, ContextCompat.getMainExecutor(this))
     }
 
+    private fun applyExposure() {
+        val active = camera ?: return
+        try {
+            val options = CaptureRequestOptions.Builder()
+            if (manualExposure) {
+                options.setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+                options.setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, isoValue)
+                options.setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, 1_000_000_000L / shutterDenominators[shutterIndex])
+            } else {
+                options.setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+            }
+            Camera2CameraControl.from(active.cameraControl).setCaptureRequestOptions(options.build())
+        } catch (_: Exception) { statusText.text = "EXPOSIÇÃO MANUAL INDISPONÍVEL" }
+    }
+
+    private fun applyWhiteBalance(position: Int) {
+        val active = camera ?: return
+        val modes = intArrayOf(
+            CaptureRequest.CONTROL_AWB_MODE_AUTO,
+            CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT,
+            CaptureRequest.CONTROL_AWB_MODE_CLOUDY_DAYLIGHT,
+            CaptureRequest.CONTROL_AWB_MODE_INCANDESCENT,
+            CaptureRequest.CONTROL_AWB_MODE_FLUORESCENT
+        )
+        try {
+            val options = CaptureRequestOptions.Builder()
+                .setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, modes[position.coerceIn(0, modes.lastIndex)])
+                .build()
+            Camera2CameraControl.from(active.cameraControl).setCaptureRequestOptions(options)
+        } catch (_: Exception) { statusText.text = "WB MANUAL INDISPONÍVEL" }
+    }
+
     private fun toggleRecording() {
-        if (isRecording) {
-            activeRecording?.stop()
-            return
-        }
-        val capture = videoCapture ?: run {
-            statusText.text = "CÂMERA NÃO ESTÁ PRONTA"
-            return
-        }
-        val name = "AGC_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.mp4"
+        if (isRecording) { activeRecording?.stop(); return }
+        val capture = videoCapture ?: run { statusText.text = "CÂMERA NÃO ESTÁ PRONTA"; return }
+        val name = "AGC_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".mp4"
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
             put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/AG Cinema Camera")
         }
-        val output = MediaStoreOutputOptions.Builder(
-            contentResolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-        ).setContentValues(values).build()
-
+        val output = MediaStoreOutputOptions.Builder(contentResolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+            .setContentValues(values).build()
         var pending: PendingRecording = capture.output.prepareRecording(this, output)
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-        ) pending = pending.withAudioEnabled()
-
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            pending = pending.withAudioEnabled()
+        }
         activeRecording = pending.start(ContextCompat.getMainExecutor(this)) { event ->
             when (event) {
                 is VideoRecordEvent.Start -> {
-                    isRecording = true
-                    recordingFrame.visibility = View.VISIBLE
-                    recordButton.text = "■  PARAR GRAVAÇÃO"
-                    statusText.text = "● REC"
+                    isRecording = true; recordingFrame.visibility = View.VISIBLE
+                    recordButton.text = "■ STOP"; statusText.text = "● REC"
                 }
                 is VideoRecordEvent.Finalize -> {
-                    isRecording = false
-                    recordingFrame.visibility = View.GONE
-                    recordButton.text = "●  INICIAR GRAVAÇÃO"
-                    statusText.text = if (event.hasError()) "FALHA AO SALVAR VÍDEO" else "VÍDEO SALVO"
+                    isRecording = false; recordingFrame.visibility = View.GONE
+                    recordButton.text = "● REC"
+                    statusText.text = if (event.hasError()) "ERRO AO SALVAR" else "VÍDEO SALVO"
                     activeRecording = null
                 }
             }
         }
     }
-
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 }
