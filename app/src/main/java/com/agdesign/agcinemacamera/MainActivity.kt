@@ -8,6 +8,11 @@ import android.os.Build
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Color
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.method.LinkMovementMethod
+import android.text.style.ClickableSpan
+import android.text.TextPaint
 import android.graphics.Bitmap
 import android.util.Size
 import android.graphics.ImageFormat
@@ -202,81 +207,59 @@ class MainActivity : ComponentActivity() {
             setMargins(dp(12), 0, 0, dp(60))
         })
 
-        // Barra superior fina: marca e estado da câmera sem roubar área do preview.
+        // HUD integrado às próprias bordas: os campos são links de toque e não cobrem o preview.
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), 0, dp(12), 0)
-            background = panelBackground(0xB8101318.toInt(), 0)
+            setPadding(dp(7), dp(3), dp(7), dp(3))
+            background = panelBackground(0xE6101318.toInt(), 0)
         }
-        val brand = makeText("AG  /  CINEMA", 11f, Color.WHITE).apply {
+        val brand = makeText("AG", 10f, Color.WHITE).apply {
             typeface = android.graphics.Typeface.DEFAULT_BOLD
-        }
-        statusText = makeText("CONECTANDO...", 10f, Color.LTGRAY).apply {
-            gravity = Gravity.END
-        }
-        top.addView(brand, LinearLayout.LayoutParams(0, -1, 1f))
-        top.addView(statusText, LinearLayout.LayoutParams(0, -1, 1f))
-        root.addView(top, FrameLayout.LayoutParams(-1, dp(34), Gravity.TOP))
-
-        hudTopText = makeText("LENTE TRASEIRA  |  FPS AUTO  |  SHUTTER AUTO  |  IRIS N/D", 9f, Color.WHITE).apply {
             gravity = Gravity.CENTER
-            setPadding(dp(8), 0, dp(8), 0)
-            background = panelBackground(0xA8101318.toInt(), dp(6))
+        }
+        hudTopText = makeText("", 8f, Color.WHITE).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(5), 0, dp(5), 0)
             typeface = android.graphics.Typeface.MONOSPACE
+            isSingleLine = true
+            movementMethod = LinkMovementMethod.getInstance()
+            highlightColor = Color.TRANSPARENT
         }
-        root.addView(hudTopText, FrameLayout.LayoutParams(-1, dp(28), Gravity.TOP).apply {
-            setMargins(dp(8), dp(38), dp(8), 0)
-        })
-        hudTimerText = makeText("00:00:00", 17f, Color.WHITE).apply {
+        hudTimerText = makeText("00:00:00", 9f, Color.WHITE).apply {
             gravity = Gravity.CENTER
             typeface = android.graphics.Typeface.DEFAULT_BOLD
-            setPadding(dp(10), dp(5), dp(10), dp(5))
-            background = panelBackground(0xA8101318.toInt(), dp(7))
+            setPadding(dp(5), 0, dp(5), 0)
         }
-        root.addView(hudTimerText, FrameLayout.LayoutParams(-2, dp(34), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-            topMargin = dp(72)
-        })
+        top.addView(brand, LinearLayout.LayoutParams(dp(28), -1))
+        top.addView(hudTopText, LinearLayout.LayoutParams(0, -1, 1f))
+        top.addView(hudTimerText, LinearLayout.LayoutParams(dp(58), -1))
+        root.addView(top, FrameLayout.LayoutParams(-1, dp(38), Gravity.TOP))
 
-        // Comandos essenciais ficam em uma faixa compacta na parte inferior.
+        // A borda inferior concentra os ajustes rápidos; REC permanece sempre acessível.
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(dp(7), dp(5), dp(7), dp(5))
-            background = panelBackground(0xE6101318.toInt(), dp(12))
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+            background = panelBackground(0xE6101318.toInt(), 0)
         }
-        qualityButton = makeButton("FHD") { showQualityPicker() }
-        lensButton = makeButton("TRASEIRA") { switchLens() }
-        torchButton = makeButton("FLASH OFF") { toggleTorch() }
-        val settingsButton = makeButton("AJUSTES  ⚙") {
-            settingsPanel.visibility =
-                if (settingsPanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        hudBottomText = makeText("", 8f, Color.WHITE).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(5), 0, dp(5), 0)
+            typeface = android.graphics.Typeface.MONOSPACE
+            isSingleLine = true
+            movementMethod = LinkMovementMethod.getInstance()
+            highlightColor = Color.TRANSPARENT
         }
         recordButton = makeButton("● REC") { toggleRecording() }.apply {
             setTextColor(Color.WHITE)
             background = panelBackground(0xFFD62828.toInt(), dp(7))
         }
-        val compactParams = LinearLayout.LayoutParams(0, dp(36), 1f).apply {
-            setMargins(dp(2), 0, dp(2), 0)
-        }
-        bottom.addView(qualityButton, compactParams)
-        bottom.addView(lensButton, compactParams)
-        bottom.addView(torchButton, compactParams)
-        bottom.addView(settingsButton, compactParams)
-        bottom.addView(recordButton, LinearLayout.LayoutParams(0, dp(38), 1.15f).apply {
-            setMargins(dp(3), 0, dp(2), 0)
+        bottom.addView(hudBottomText, LinearLayout.LayoutParams(0, -1, 1f))
+        bottom.addView(recordButton, LinearLayout.LayoutParams(dp(66), dp(34)).apply {
+            setMargins(dp(5), 0, 0, 0)
         })
-        root.addView(bottom, FrameLayout.LayoutParams(-1, dp(50), Gravity.BOTTOM))
-
-        hudBottomText = makeText("ISO AUTO  |  WB AUTO  |  EXP 0 EV\nFHD  |  MP4  |  AUDIO PRONTO  |  ARMAZENAMENTO", 9f, Color.WHITE).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(8), dp(5), dp(8), dp(5))
-            background = panelBackground(0xB8101318.toInt(), dp(6))
-            typeface = android.graphics.Typeface.MONOSPACE
-        }
-        root.addView(hudBottomText, FrameLayout.LayoutParams(-1, dp(48), Gravity.BOTTOM).apply {
-            setMargins(dp(8), 0, dp(8), dp(54))
-        })
+        root.addView(bottom, FrameLayout.LayoutParams(-1, dp(42), Gravity.BOTTOM))
 
         // Ajustes ficam recolhidos por padrão e só ocupam espaço quando solicitados.
         settingsPanel = LinearLayout(this).apply {
@@ -998,16 +981,55 @@ class MainActivity : ComponentActivity() {
         else -> "SD"
     }
 
+    private fun setHudLinks(view: TextView, value: String, actions: List<Pair<String, () -> Unit>>) {
+        val styled = SpannableString(value)
+        actions.forEach { (label, action) ->
+            val index = value.indexOf(label)
+            if (index >= 0) styled.setSpan(object : ClickableSpan() {
+                override fun onClick(widget: View) = action()
+                override fun updateDrawState(ds: TextPaint) {
+                    ds.color = Color.WHITE
+                    ds.isUnderlineText = false
+                    ds.isFakeBoldText = true
+                }
+            }, index, index + label.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        view.text = styled
+    }
+
+    private fun openQuickSettings() {
+        if (::settingsPanel.isInitialized) {
+            settingsPanel.visibility = View.VISIBLE
+            settingsPanel.bringToFront()
+        }
+    }
+
+    private fun showUnsupportedControl(control: String) {
+        Toast.makeText(this, "$control ainda não é disponibilizado pelo controle atual da câmera.", Toast.LENGTH_SHORT).show()
+    }
+
     private fun updateHud() {
         if (!::hudTopText.isInitialized || !::hudBottomText.isInitialized) return
         val lens = if (useFrontCamera) "FRONTAL" else "TRASEIRA"
         val shutter = if (manualExposureEnabled) "1/${(1_000_000_000L / selectedExposureTimeNs.coerceAtLeast(1L))}" else "AUTO"
-        hudTopText.text = "LENTE $lens  |  FPS AUTO  |  SHUTTER $shutter  |  IRIS N/D"
+        val topLine = "LENTE $lens   FPS AUTO   SHUTTER $shutter   IRIS N/D"
+        setHudLinks(hudTopText, topLine, listOf(
+            "LENTE" to { switchLens() },
+            "FPS" to { showUnsupportedControl("Seleção de FPS") },
+            "SHUTTER" to { cycleShutter() },
+            "IRIS" to { showUnsupportedControl("Abertura da lente") }
+        ))
         val iso = if (manualExposureEnabled) "ISO $selectedIso" else "ISO AUTO"
         val wb = whiteBalanceButton.text.toString().removePrefix("WB").trim()
         val ev = exposureLabel.text.toString().substringAfter("EXPOSIÇÃO").trim()
-        val audio = if (isRecording) "AUDIO REC" else "AUDIO PRONTO"
-        hudBottomText.text = "$iso  |  WB $wb  |  $ev  |  ${qualityName(selectedQuality)} MP4  |  $audio"
+        val bottomLine = "$iso   WB $wb   EXP $ev   RES ${qualityName(selectedQuality)}   AJUSTES"
+        setHudLinks(hudBottomText, bottomLine, listOf(
+            "ISO" to { openQuickSettings() },
+            "WB" to { showWhiteBalancePicker() },
+            "EXP" to { openQuickSettings() },
+            "RES" to { showQualityPicker() },
+            "AJUSTES" to { openQuickSettings() }
+        ))
     }
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }
