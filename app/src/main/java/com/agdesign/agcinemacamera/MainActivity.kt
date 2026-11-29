@@ -520,7 +520,7 @@ class MainActivity : ComponentActivity() {
                 names.add(name)
                 prefs.edit()
                     .putStringSet("preset_names", names)
-                    .putString("preset_$name", "${selectedQuality.name}|${selectedWhiteBalance}")
+                    .putString("preset_$name", "${qualityPresetKey(selectedQuality)}|${selectedWhiteBalance}")
                     .apply()
                 Toast.makeText(this, "Preset '$name' salvo.", Toast.LENGTH_SHORT).show()
             }
@@ -531,7 +531,13 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences("camera_preferences", MODE_PRIVATE)
         val values = prefs.getString("preset_$name", null)?.split("|") ?: return
         try {
-            selectedQuality = Quality.valueOf(values[0])
+            selectedQuality = when (values[0]) {
+                "UHD" -> Quality.UHD
+                "FHD" -> Quality.FHD
+                "HD" -> Quality.HD
+                "SD" -> Quality.SD
+                else -> Quality.FHD
+            }
             selectedWhiteBalance = values.getOrNull(1)?.toIntOrNull() ?: CaptureRequest.CONTROL_AWB_MODE_AUTO
             qualityButton.text = qualityName(selectedQuality)
             whiteBalanceButton.text = "WB  PRESET"
@@ -859,6 +865,13 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun qualityPresetKey(quality: Quality): String = when (quality) {
+        Quality.UHD -> "UHD"
+        Quality.FHD -> "FHD"
+        Quality.HD -> "HD"
+        else -> "SD"
     }
 
     private fun qualityName(quality: Quality) = when (quality) {
