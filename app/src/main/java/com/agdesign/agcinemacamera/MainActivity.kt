@@ -7,18 +7,23 @@ import android.graphics.Color
 import android.os.Bundle
 import android.provider.MediaStore
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.MediaStoreOutputOptions
-import androidx.camera.video.PendingRecording
 import androidx.camera.video.Quality
 import androidx.camera.video.QualitySelector
 import androidx.camera.video.Recorder
@@ -30,20 +35,35 @@ import androidx.core.content.ContextCompat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
+/** CameraX controls only: no fake ISO, shutter, codec, LUT or scopes controls. */
 class MainActivity : ComponentActivity() {
     private lateinit var previewView: PreviewView
     private lateinit var recordButton: Button
     private lateinit var statusText: TextView
+    private lateinit var qualityButton: Button
+    private lateinit var lensButton: Button
+    private lateinit var torchButton: Button
+    private lateinit var zoomLabel: TextView
+    private lateinit var exposureLabel: TextView
     private lateinit var recordingFrame: View
+
+    private var camera: Camera? = null
+    private var cameraProvider: ProcessCameraProvider? = null
     private var videoCapture: VideoCapture<Recorder>? = null
     private var activeRecording: Recording? = null
     private var isRecording = false
+    private var useFrontCamera = false
+    private var torchEnabled = false
+    private var selectedQuality = Quality.FHD
+    private var exposureMin = 0
+    private var exposureMax = 0
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             if (hasPermissions()) startCamera()
-            else statusText.text = "Permissões de câmera e áudio necessárias"
+            else statusText.text = "PERMISSÃO DE CÂMERA/ÁUDIO NEGADA"
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -66,80 +86,210 @@ class MainActivity : ComponentActivity() {
         root.addView(previewView, FrameLayout.LayoutParams(-1, -1))
 
         recordingFrame = View(this).apply {
-            setBackgroundColor(Color.TRANSPARENT)
             background = android.graphics.drawable.GradientDrawable().apply {
                 setColor(Color.TRANSPARENT)
-                setStroke(dp(5), Color.RED)
+                setStroke(dp(4), Color.RED)
             }
             visibility = View.GONE
+            isClickable = false
         }
         root.addView(recordingFrame, FrameLayout.LayoutParams(-1, -1))
 
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(12), dp(16), dp(12))
-            setBackgroundColor(0x99000000.toInt())
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setBackgroundColor(0xCC101318.toInt())
         }
-        val brand = TextView(this).apply {
-            text = "AG  /  CINEMA CAMERA"
-            setTextColor(Color.WHITE)
-            textSize = 15f
-        }
-        statusText = TextView(this).apply {
-            text = "INICIALIZANDO CÂMERA"
-            setTextColor(Color.LTGRAY)
-            textSize = 11f
-            gravity = Gravity.END
-        }
-        top.addView(brand, LinearLayout.LayoutParams(0, dp(40), 1f))
-        top.addView(statusText, LinearLayout.LayoutParams(0, dp(40), 1f))
-        root.addView(top, FrameLayout.LayoutParams(-1, dp(64), Gravity.TOP))
+        val brand = makeText("AG  /  CINEMA CAMERA", 14f, Color.WHITE)
+        statusText = makeText("CONECTANDO...", 10f, Color.LTGRAY).apply { gravity = Gravity.END }
+        top.addView(brand, LinearLayout.LayoutParams(0, dp(42), 1f))
+        top.addView(statusText, LinearLayout.LayoutParams(0, dp(42), 1f))
+        root.addView(top, FrameLayout.LayoutParams(-1, dp(54), Gravity.TOP))
 
-        val bottom = LinearLayout(this).apply {
+        val controls = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(dp(16), dp(12), dp(16), dp(16))
-            setBackgroundColor(0x99000000.toInt())
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setBackgroundColor(0xDD101318.toInt())
         }
-        val info = TextView(this).apply {
-            text = "MODO VÍDEO  •  QUALIDADE MÁXIMA DISPONÍVEL"
-            setTextColor(Color.WHITE)
-            textSize = 11f
-            gravity = Gravity.CENTER
+        val row1 = makeRow()
+        qualityButton = makeButton("FHD") { showQualityPicker() }
+        lensButton = makeButton("TRASEIRA") { switchLens() }
+        torchButton = makeButton("FLASH OFF") { toggleTorch() }
+        row1.addView(qualityButton, weightedParams())
+        row1.addView(lensButton, weightedParams())
+        row1.addView(torchButton, weightedParams())
+        controls.addView(row1)
+
+        zoomLabel = makeText("ZOOM 1.0x", 11f, Color.WHITE)
+        controls.addView(zoomLabel)
+        val zoom = SeekBar(this).apply {
+            max = 100
+            progress = 0
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (fromUser) setZoom(progress)
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            })
         }
-        recordButton = Button(this).apply {
-            text = "●  INICIAR GRAVAÇÃO"
-            setOnClickListener { toggleRecording() }
+        controls.addView(zoom, LinearLayout.LayoutParams(-1, dp(28)))
+
+        exposureLabel = makeText("EXPOSIÇÃO 0 EV", 11f, Color.WHITE)
+        controls.addView(exposureLabel)
+        val exposure = SeekBar(this).apply {
+            max = 24
+            progress = 12
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (fromUser) setExposure(progress)
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            })
         }
-        bottom.addView(info, LinearLayout.LayoutParams(-1, dp(28)))
-        bottom.addView(recordButton, LinearLayout.LayoutParams(dp(250), dp(54)))
-        root.addView(bottom, FrameLayout.LayoutParams(-1, dp(112), Gravity.BOTTOM))
+        controls.addView(exposure, LinearLayout.LayoutParams(-1, dp(28)))
+
+        val row2 = makeRow()
+        val focusButton = makeButton("FOCO NO TOQUE") {
+            Toast.makeText(this, "Toque em um ponto da imagem para focar.", Toast.LENGTH_SHORT).show()
+        }
+        recordButton = makeButton("●  GRAVAR") { toggleRecording() }
+        row2.addView(focusButton, weightedParams(1.1f))
+        row2.addView(recordButton, weightedParams(1.5f))
+        controls.addView(row2)
+        root.addView(controls, FrameLayout.LayoutParams(-1, dp(190), Gravity.BOTTOM))
+
+        previewView.setOnTouchListener { _, event ->
+            if (event.action == MotionEvent.ACTION_UP) focusAt(event.x, event.y)
+            true
+        }
         setContentView(root)
+    }
+
+    private fun makeRow() = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER
+    }
+
+    private fun weightedParams(weight: Float = 1f) =
+        LinearLayout.LayoutParams(0, dp(42), weight).apply {
+            setMargins(dp(3), dp(2), dp(3), dp(2))
+        }
+
+    private fun makeText(value: String, size: Float, color: Int) = TextView(this).apply {
+        text = value
+        textSize = size
+        setTextColor(color)
+        gravity = Gravity.CENTER_VERTICAL
+    }
+
+    private fun makeButton(label: String, action: () -> Unit) = Button(this).apply {
+        text = label
+        textSize = 10f
+        isAllCaps = false
+        setOnClickListener { action() }
     }
 
     private fun startCamera() {
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
-            val provider = future.get()
+            cameraProvider = future.get()
+            bindCamera()
+        }, ContextCompat.getMainExecutor(this))
+    }
+
+    private fun bindCamera() {
+        val provider = cameraProvider ?: return
+        val selector = if (useFrontCamera) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+        try {
+            if (!provider.hasCamera(selector)) {
+                useFrontCamera = false
+                Toast.makeText(this, "Lente selecionada indisponível.", Toast.LENGTH_SHORT).show()
+                return
+            }
             val preview = Preview.Builder().build().also {
                 it.setSurfaceProvider(previewView.surfaceProvider)
             }
-            val recorder = Recorder.Builder()
-                .setQualitySelector(
-                    QualitySelector.fromOrderedList(listOf(Quality.UHD, Quality.FHD, Quality.HD, Quality.SD))
-                )
-                .build()
+            val qualitySelector = QualitySelector.from(
+                selectedQuality,
+                FallbackStrategy.lowerQualityOrHigherThan(selectedQuality)
+            )
+            val recorder = Recorder.Builder().setQualitySelector(qualitySelector).build()
             val capture = VideoCapture.withOutput(recorder)
+            provider.unbindAll()
+            camera = provider.bindToLifecycle(this, selector, preview, capture)
             videoCapture = capture
-            try {
-                provider.unbindAll()
-                provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, capture)
-                statusText.text = "CÂMERA PRONTA  •  AUTO"
-            } catch (e: Exception) {
-                statusText.text = "ERRO AO ABRIR CÂMERA"
+            val range = camera?.cameraInfo?.exposureState?.exposureCompensationRange
+            exposureMin = range?.lower ?: 0
+            exposureMax = range?.upper ?: 0
+            torchEnabled = false
+            torchButton.text = "FLASH OFF"
+            lensButton.text = if (useFrontCamera) "FRONTAL" else "TRASEIRA"
+            qualityButton.text = qualityName(selectedQuality)
+            statusText.text = "CÂMERA PRONTA • AUTO"
+        } catch (e: Exception) {
+            statusText.text = "FALHA AO ABRIR CÂMERA"
+            Toast.makeText(this, e.localizedMessage ?: "Erro ao iniciar câmera", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun setZoom(progress: Int) {
+        val state = camera?.cameraInfo?.zoomState?.value ?: return
+        val ratio = state.minZoomRatio + (state.maxZoomRatio - state.minZoomRatio) * (progress / 100f)
+        camera?.cameraControl?.setZoomRatio(ratio)
+        zoomLabel.text = "ZOOM  %.1fx".format(Locale.US, ratio)
+    }
+
+    private fun setExposure(progress: Int) {
+        val index = exposureMin + ((exposureMax - exposureMin) * progress / 24f).toInt()
+        camera?.cameraControl?.setExposureCompensationIndex(index)
+        val step = camera?.cameraInfo?.exposureState?.exposureCompensationStep
+        val ev = if (step != null) index * step.toFloat() else index.toFloat()
+        exposureLabel.text = "EXPOSIÇÃO  %+.1f EV".format(Locale.US, ev)
+    }
+
+    private fun focusAt(x: Float, y: Float) {
+        val point = previewView.meteringPointFactory.createPoint(x, y)
+        val action = FocusMeteringAction.Builder(point)
+            .setAutoCancelDuration(4, TimeUnit.SECONDS)
+            .build()
+        camera?.cameraControl?.startFocusAndMetering(action)
+    }
+
+    private fun showQualityPicker() {
+        val labels = arrayOf("UHD / 4K", "FHD / 1080p", "HD / 720p", "SD")
+        val values = arrayOf(Quality.UHD, Quality.FHD, Quality.HD, Quality.SD)
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Qualidade de gravação")
+            .setItems(labels) { _, which ->
+                selectedQuality = values[which]
+                qualityButton.text = labels[which].substringBefore(" / ")
+                if (!isRecording) bindCamera()
+                else Toast.makeText(this, "Pare a gravação para aplicar a qualidade.", Toast.LENGTH_SHORT).show()
             }
-        }, ContextCompat.getMainExecutor(this))
+            .show()
+    }
+
+    private fun switchLens() {
+        if (isRecording) {
+            Toast.makeText(this, "Pare a gravação antes de trocar a lente.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        useFrontCamera = !useFrontCamera
+        bindCamera()
+    }
+
+    private fun toggleTorch() {
+        val hasFlash = camera?.cameraInfo?.hasFlashUnit() == true
+        if (!hasFlash || useFrontCamera) {
+            Toast.makeText(this, "Flash indisponível nesta lente.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        torchEnabled = !torchEnabled
+        camera?.cameraControl?.enableTorch(torchEnabled)
+        torchButton.text = if (torchEnabled) "FLASH ON" else "FLASH OFF"
     }
 
     private fun toggleRecording() {
@@ -147,10 +297,7 @@ class MainActivity : ComponentActivity() {
             activeRecording?.stop()
             return
         }
-        val capture = videoCapture ?: run {
-            statusText.text = "CÂMERA NÃO ESTÁ PRONTA"
-            return
-        }
+        val capture = videoCapture ?: return
         val name = "AGC_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.mp4"
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
@@ -161,7 +308,7 @@ class MainActivity : ComponentActivity() {
             contentResolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI
         ).setContentValues(values).build()
 
-        var pending: PendingRecording = capture.output.prepareRecording(this, output)
+        var pending = capture.output.prepareRecording(this, output)
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
         ) pending = pending.withAudioEnabled()
@@ -171,18 +318,36 @@ class MainActivity : ComponentActivity() {
                 is VideoRecordEvent.Start -> {
                     isRecording = true
                     recordingFrame.visibility = View.VISIBLE
-                    recordButton.text = "■  PARAR GRAVAÇÃO"
+                    recordButton.text = "■  PARAR"
                     statusText.text = "● REC"
+                    qualityButton.isEnabled = false
+                    lensButton.isEnabled = false
+                }
+                is VideoRecordEvent.Status -> {
+                    val seconds = event.recordingStats.recordedDurationNanos / 1_000_000_000
+                    statusText.text = "● REC  %02d:%02d".format(seconds / 60, seconds % 60)
                 }
                 is VideoRecordEvent.Finalize -> {
                     isRecording = false
                     recordingFrame.visibility = View.GONE
-                    recordButton.text = "●  INICIAR GRAVAÇÃO"
-                    statusText.text = if (event.hasError()) "FALHA AO SALVAR VÍDEO" else "VÍDEO SALVO"
+                    recordButton.text = "●  GRAVAR"
+                    statusText.text = if (event.hasError()) "ERRO AO SALVAR" else "VÍDEO SALVO"
+                    qualityButton.isEnabled = true
+                    lensButton.isEnabled = true
                     activeRecording = null
+                    if (!event.hasError()) {
+                        Toast.makeText(this, "Salvo em Movies/AG Cinema Camera", Toast.LENGTH_LONG).show()
+                    }
                 }
             }
         }
+    }
+
+    private fun qualityName(quality: Quality) = when (quality) {
+        Quality.UHD -> "4K"
+        Quality.FHD -> "FHD"
+        Quality.HD -> "HD"
+        else -> "SD"
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
