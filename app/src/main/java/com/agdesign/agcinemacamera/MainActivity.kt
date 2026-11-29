@@ -792,6 +792,7 @@ class MainActivity : ComponentActivity() {
             lensButton.text = if (useFrontCamera) "FRONTAL" else "TRASEIRA"
             qualityButton.text = qualityName(selectedQuality)
             statusText.text = "CÂMERA PRONTA • AUTO"
+            updateHud()
         } catch (e: Exception) {
             statusText.text = "FALHA AO ABRIR CÂMERA"
             Toast.makeText(this, e.localizedMessage ?: "Erro ao iniciar câmera", Toast.LENGTH_LONG).show()
@@ -819,6 +820,7 @@ class MainActivity : ComponentActivity() {
             } else {
                 isoLabel.text = if (isoMin > 0) "ISO AUTO  •  SENSOR DISPONÍVEL" else "ISO MANUAL NÃO SUPORTADO"
             }
+            updateHud()
             Camera2CameraControl.from(activeCamera.cameraControl)
                 .setCaptureRequestOptions(builder.build())
         } catch (e: Exception) {
@@ -860,6 +862,7 @@ class MainActivity : ComponentActivity() {
             .setItems(labels) { _, which ->
                 selectedWhiteBalance = modes[which]
                 whiteBalanceButton.text = "WB  ${labels[which].uppercase(Locale.getDefault())}"
+                updateHud()
                 applyCameraControls()
             }
             .show()
@@ -878,6 +881,7 @@ class MainActivity : ComponentActivity() {
         val step = camera?.cameraInfo?.exposureState?.exposureCompensationStep
         val ev = if (step != null) index * step.toFloat() else index.toFloat()
         exposureLabel.text = "EXPOSIÇÃO  %+.1f EV".format(Locale.US, ev)
+        updateHud()
     }
 
     private fun focusAt(x: Float, y: Float) {
@@ -961,6 +965,7 @@ class MainActivity : ComponentActivity() {
                 is VideoRecordEvent.Status -> {
                     val seconds = event.recordingStats.recordedDurationNanos / 1_000_000_000
                     hudTimerText.text = "%02d:%02d:%02d".format(seconds / 3600, (seconds / 60) % 60, seconds % 60)
+                    updateHud()
                     statusText.text = if (timecodeEnabled) "● REC  ${formatTimecode(event.recordingStats.recordedDurationNanos)}" else "● REC  %02d:%02d".format(seconds / 60, seconds % 60)
                 }
                 is VideoRecordEvent.Finalize -> {
@@ -993,5 +998,16 @@ class MainActivity : ComponentActivity() {
         else -> "SD"
     }
 
+    private fun updateHud() {
+        if (!::hudTopText.isInitialized || !::hudBottomText.isInitialized) return
+        val lens = if (useFrontCamera) "FRONTAL" else "TRASEIRA"
+        val shutter = if (manualExposureEnabled) "1/${(1_000_000_000L / selectedExposureTimeNs.coerceAtLeast(1L))}" else "AUTO"
+        hudTopText.text = "LENTE $lens  |  FPS AUTO  |  SHUTTER $shutter  |  IRIS N/D"
+        val iso = if (manualExposureEnabled) "ISO $selectedIso" else "ISO AUTO"
+        val wb = whiteBalanceButton.text.toString().removePrefix("WB").trim()
+        val ev = exposureLabel.text.toString().substringAfter("EXPOSIÇÃO").trim()
+        val audio = if (isRecording) "AUDIO REC" else "AUDIO PRONTO"
+        hudBottomText.text = "$iso  |  WB $wb  |  $ev  |  ${qualityName(selectedQuality)} MP4  |  $audio"
+    }
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }
