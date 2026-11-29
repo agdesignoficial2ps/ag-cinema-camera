@@ -231,6 +231,13 @@ class MainActivity : ComponentActivity() {
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             setPadding(dp(5), 0, dp(5), 0)
         }
+        // Mantém referências dos controles existentes para atualização de estado e compatibilidade.
+        statusText = makeText("CONECTANDO...", 8f, Color.LTGRAY)
+        qualityButton = makeButton("FHD") { showQualityPicker() }
+        lensButton = makeButton("TRASEIRA") { switchLens() }
+        torchButton = makeButton("FLASH OFF") { toggleTorch() }
+        val settingsButton = makeButton("AJUSTES") { openQuickSettings() }
+
         top.addView(brand, LinearLayout.LayoutParams(dp(28), -1))
         top.addView(hudTopText, LinearLayout.LayoutParams(0, -1, 1f))
         top.addView(hudTimerText, LinearLayout.LayoutParams(dp(58), -1))
