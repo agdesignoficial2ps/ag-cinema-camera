@@ -40,11 +40,11 @@ import java.util.concurrent.TimeUnit
 /** CameraX controls only: no fake ISO, shutter, codec, LUT or scopes controls. */
 class MainActivity : ComponentActivity() {
     private lateinit var previewView: PreviewView
-    private lateinit var recordButton: Button
+    private lateinit var recordButton: TextView
     private lateinit var statusText: TextView
-    private lateinit var qualityButton: Button
-    private lateinit var lensButton: Button
-    private lateinit var torchButton: Button
+    private lateinit var qualityButton: TextView
+    private lateinit var lensButton: TextView
+    private lateinit var torchButton: TextView
     private lateinit var zoomLabel: TextView
     private lateinit var exposureLabel: TextView
     private lateinit var recordingFrame: View
@@ -78,6 +78,15 @@ class MainActivity : ComponentActivity() {
         ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     private fun buildInterface() {
+        window.decorView.systemUiVisibility = (
+            View.SYSTEM_UI_FLAG_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+            View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+        )
+
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         previewView = PreviewView(this).apply {
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
@@ -88,41 +97,70 @@ class MainActivity : ComponentActivity() {
         recordingFrame = View(this).apply {
             background = android.graphics.drawable.GradientDrawable().apply {
                 setColor(Color.TRANSPARENT)
-                setStroke(dp(4), Color.RED)
+                setStroke(dp(3), Color.RED)
             }
             visibility = View.GONE
             isClickable = false
         }
         root.addView(recordingFrame, FrameLayout.LayoutParams(-1, -1))
 
+        // Barra superior fina: marca e estado da câmera sem roubar área do preview.
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(6), dp(12), dp(6))
-            setBackgroundColor(0xCC101318.toInt())
+            setPadding(dp(12), 0, dp(12), 0)
+            background = panelBackground(0xB8101318.toInt(), 0)
         }
-        val brand = makeText("AG  /  CINEMA CAMERA", 14f, Color.WHITE)
-        statusText = makeText("CONECTANDO...", 10f, Color.LTGRAY).apply { gravity = Gravity.END }
-        top.addView(brand, LinearLayout.LayoutParams(0, dp(42), 1f))
-        top.addView(statusText, LinearLayout.LayoutParams(0, dp(42), 1f))
-        root.addView(top, FrameLayout.LayoutParams(-1, dp(54), Gravity.TOP))
+        val brand = makeText("AG  /  CINEMA", 11f, Color.WHITE).apply {
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
+        statusText = makeText("CONECTANDO...", 10f, Color.LTGRAY).apply {
+            gravity = Gravity.END
+        }
+        top.addView(brand, LinearLayout.LayoutParams(0, -1, 1f))
+        top.addView(statusText, LinearLayout.LayoutParams(0, -1, 1f))
+        root.addView(top, FrameLayout.LayoutParams(-1, dp(34), Gravity.TOP))
 
-        val controls = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            setBackgroundColor(0xDD101318.toInt())
+        // Comandos essenciais ficam em uma faixa compacta na parte inferior.
+        val bottom = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(7), dp(5), dp(7), dp(5))
+            background = panelBackground(0xE6101318.toInt(), dp(12))
         }
-        val row1 = makeRow()
         qualityButton = makeButton("FHD") { showQualityPicker() }
         lensButton = makeButton("TRASEIRA") { switchLens() }
         torchButton = makeButton("FLASH OFF") { toggleTorch() }
-        row1.addView(qualityButton, weightedParams())
-        row1.addView(lensButton, weightedParams())
-        row1.addView(torchButton, weightedParams())
-        controls.addView(row1)
+        val settingsButton = makeButton("AJUSTES  ⚙") {
+            settingsPanel.visibility =
+                if (settingsPanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        }
+        recordButton = makeButton("● REC") { toggleRecording() }.apply {
+            setTextColor(Color.WHITE)
+            background = panelBackground(0xFFD62828.toInt(), dp(7))
+        }
+        val compactParams = LinearLayout.LayoutParams(0, dp(36), 1f).apply {
+            setMargins(dp(2), 0, dp(2), 0)
+        }
+        bottom.addView(qualityButton, compactParams)
+        bottom.addView(lensButton, compactParams)
+        bottom.addView(torchButton, compactParams)
+        bottom.addView(settingsButton, compactParams)
+        bottom.addView(recordButton, LinearLayout.LayoutParams(0, dp(38), 1.15f).apply {
+            setMargins(dp(3), 0, dp(2), 0)
+        })
+        root.addView(bottom, FrameLayout.LayoutParams(-1, dp(50), Gravity.BOTTOM))
 
-        zoomLabel = makeText("ZOOM 1.0x", 11f, Color.WHITE)
-        controls.addView(zoomLabel)
+        // Ajustes ficam recolhidos por padrão e só ocupam espaço quando solicitados.
+        settingsPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = panelBackground(0xE6101318.toInt(), dp(10))
+            visibility = View.GONE
+        }
+
+        zoomLabel = makeText("ZOOM  1.0x", 10f, Color.WHITE)
+        settingsPanel.addView(zoomLabel)
         val zoom = SeekBar(this).apply {
             max = 100
             progress = 0
@@ -134,10 +172,10 @@ class MainActivity : ComponentActivity() {
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {}
             })
         }
-        controls.addView(zoom, LinearLayout.LayoutParams(-1, dp(28)))
+        settingsPanel.addView(zoom, LinearLayout.LayoutParams(-1, dp(28)))
 
-        exposureLabel = makeText("EXPOSIÇÃO 0 EV", 11f, Color.WHITE)
-        controls.addView(exposureLabel)
+        exposureLabel = makeText("EXPOSIÇÃO  0 EV", 10f, Color.WHITE)
+        settingsPanel.addView(exposureLabel)
         val exposure = SeekBar(this).apply {
             max = 24
             progress = 12
@@ -149,17 +187,10 @@ class MainActivity : ComponentActivity() {
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {}
             })
         }
-        controls.addView(exposure, LinearLayout.LayoutParams(-1, dp(28)))
-
-        val row2 = makeRow()
-        val focusButton = makeButton("FOCO NO TOQUE") {
-            Toast.makeText(this, "Toque em um ponto da imagem para focar.", Toast.LENGTH_SHORT).show()
-        }
-        recordButton = makeButton("●  GRAVAR") { toggleRecording() }
-        row2.addView(focusButton, weightedParams(1.1f))
-        row2.addView(recordButton, weightedParams(1.5f))
-        controls.addView(row2)
-        root.addView(controls, FrameLayout.LayoutParams(-1, dp(190), Gravity.BOTTOM))
+        settingsPanel.addView(exposure, LinearLayout.LayoutParams(-1, dp(28)))
+        root.addView(settingsPanel, FrameLayout.LayoutParams(dp(250), -2, Gravity.END or Gravity.CENTER_VERTICAL).apply {
+            setMargins(0, 0, dp(10), dp(4))
+        })
 
         previewView.setOnTouchListener { _, event ->
             if (event.action == MotionEvent.ACTION_UP) focusAt(event.x, event.y)
@@ -168,29 +199,36 @@ class MainActivity : ComponentActivity() {
         setContentView(root)
     }
 
-    private fun makeRow() = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER
-    }
-
-    private fun weightedParams(weight: Float = 1f) =
-        LinearLayout.LayoutParams(0, dp(42), weight).apply {
-            setMargins(dp(3), dp(2), dp(3), dp(2))
-        }
+    private lateinit var settingsPanel: LinearLayout
 
     private fun makeText(value: String, size: Float, color: Int) = TextView(this).apply {
         text = value
         textSize = size
         setTextColor(color)
         gravity = Gravity.CENTER_VERTICAL
+        includeFontPadding = false
     }
 
-    private fun makeButton(label: String, action: () -> Unit) = Button(this).apply {
+    private fun makeButton(label: String, action: () -> Unit) = TextView(this).apply {
         text = label
-        textSize = 10f
-        isAllCaps = false
+        textSize = 9f
+        setTextColor(0xFFF1F3F5.toInt())
+        gravity = Gravity.CENTER
+        includeFontPadding = false
+        isSingleLine = true
+        setPadding(dp(4), 0, dp(4), 0)
+        background = panelBackground(0xD92A3038.toInt(), dp(7))
+        isClickable = true
+        isFocusable = true
         setOnClickListener { action() }
     }
+
+    private fun panelBackground(color: Int, radius: Int): android.graphics.drawable.GradientDrawable =
+        android.graphics.drawable.GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = radius.toFloat()
+            setStroke(dp(1), 0x334B5563)
+        }
 
     private fun startCamera() {
         val future = ProcessCameraProvider.getInstance(this)
