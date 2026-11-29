@@ -4,7 +4,7 @@ import android.Manifest
 import android.content.ContentValues
 import android.content.pm.PackageManager
 import android.graphics.Color
-import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CameraCharacteristics\nimport android.hardware.camera2.CaptureRequest
 import android.os.Bundle
 import android.provider.MediaStore
 import android.view.Gravity
@@ -12,7 +12,7 @@ import android.view.View
 import android.widget.*
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.camera.camera2.interop.Camera2CameraControl
+import androidx.camera.camera2.interop.Camera2CameraInfo\nimport androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
@@ -31,7 +31,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var statusText: TextView
     private lateinit var recordingFrame: View
     private lateinit var isoLabel: TextView
-    private lateinit var shutterLabel: TextView
+    private lateinit var shutterLabel: TextView\n    private lateinit var focusLabel: TextView\n    private var focusProgress = 0
     private var videoCapture: VideoCapture<Recorder>? = null
     private var activeRecording: Recording? = null
     private var camera: Camera? = null
@@ -196,6 +196,35 @@ class MainActivity : ComponentActivity() {
             }
             Camera2CameraControl.from(active.cameraControl).setCaptureRequestOptions(options.build())
         } catch (_: Exception) { statusText.text = "EXPOSIÇÃO MANUAL INDISPONÍVEL" }
+    }
+
+    private fun applyFocus() {
+        val active = camera ?: return
+        try {
+            val cameraInfo = Camera2CameraInfo.from(active.cameraInfo)
+            val minFocusDistance = cameraInfo.getCameraCharacteristic(
+                CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE
+            ) ?: run {
+                focusLabel.text = "FOCO MANUAL NÃO SUPORTADO"
+                return
+            }
+            val options = CaptureRequestOptions.Builder()
+            if (focusProgress == 0) {
+                options.setCaptureRequestOption(
+                    CaptureRequest.CONTROL_AF_MODE,
+                    CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
+                )
+            } else {
+                options.setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+                options.setCaptureRequestOption(
+                    CaptureRequest.LENS_FOCUS_DISTANCE,
+                    minFocusDistance * (focusProgress / 100f)
+                )
+            }
+            Camera2CameraControl.from(active.cameraControl).setCaptureRequestOptions(options.build())
+        } catch (_: Exception) {
+            focusLabel.text = "FOCO MANUAL INDISPONÍVEL"
+        }
     }
 
     private fun applyWhiteBalance(position: Int) {
