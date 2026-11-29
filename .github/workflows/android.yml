@@ -3,7 +3,7 @@ name: Build AG Cinema Camera APK
 on:
   workflow_dispatch:
   push:
-    branches: ["main", "fix/android-project-structure"]
+    branches: ["main", "fix/android-project-structure", "feature/**"]
 
 jobs:
   build:
