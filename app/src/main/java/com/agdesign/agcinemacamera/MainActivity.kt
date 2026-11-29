@@ -3,6 +3,8 @@ package com.agdesign.agcinemacamera
 import android.Manifest
 import android.content.ContentValues
 import android.content.pm.PackageManager
+import android.content.Intent
+import android.os.Build
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Color
@@ -16,6 +18,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.SeekBar
@@ -67,6 +70,10 @@ class MainActivity : ComponentActivity() {
     private lateinit var orientationButton: TextView
     private lateinit var guideButton: TextView
     private lateinit var histogramButton: TextView
+    private lateinit var timecodeButton: TextView
+    private lateinit var metadataButton: TextView
+    private lateinit var presetButton: TextView
+    private lateinit var galleryButton: TextView
     private lateinit var guideOverlay: FrameGuideOverlay
     private lateinit var histogramOverlay: HistogramOverlay
 
@@ -90,6 +97,11 @@ class MainActivity : ComponentActivity() {
     private var selectedWhiteBalance = CaptureRequest.CONTROL_AWB_MODE_AUTO
     private var guideMode = 0 // 0 off, 1 thirds, 2 center, 3 safe area
     private var histogramEnabled = false
+    private var timecodeEnabled = true
+    private var sceneName = "01"
+    private var shotName = "A"
+    private var takeNumber = "01"
+    private var takeNotes = ""
     private val analysisExecutor = Executors.newSingleThreadExecutor()
 
     private val permissionLauncher =
@@ -269,6 +281,14 @@ class MainActivity : ComponentActivity() {
         settingsPanel.addView(guideButton, LinearLayout.LayoutParams(-1, dp(30)).apply { topMargin = dp(4) })
         histogramButton = makeButton("HISTOGRAMA  •  OFF") { toggleHistogram() }
         settingsPanel.addView(histogramButton, LinearLayout.LayoutParams(-1, dp(30)).apply { topMargin = dp(4) })
+        timecodeButton = makeButton("TIMECODE  •  ON") { toggleTimecode() }
+        settingsPanel.addView(timecodeButton, LinearLayout.LayoutParams(-1, dp(30)).apply { topMargin = dp(4) })
+        metadataButton = makeButton("METADADOS DO TAKE") { showTakeMetadataDialog() }
+        settingsPanel.addView(metadataButton, LinearLayout.LayoutParams(-1, dp(30)).apply { topMargin = dp(4) })
+        presetButton = makeButton("PRESETS  •  SALVAR / ABRIR") { showPresetDialog() }
+        settingsPanel.addView(presetButton, LinearLayout.LayoutParams(-1, dp(30)).apply { topMargin = dp(4) })
+        galleryButton = makeButton("GALERIA DE GRAVAÇÕES") { showRecordingGallery() }
+        settingsPanel.addView(galleryButton, LinearLayout.LayoutParams(-1, dp(30)).apply { topMargin = dp(4) })
 
         autoExposureButton = makeButton("VOLTAR AO AUTOMÁTICO") {
             manualExposureEnabled = false
@@ -412,6 +432,173 @@ class MainActivity : ComponentActivity() {
         histogramEnabled = !histogramEnabled
         histogramOverlay.visibility = if (histogramEnabled) View.VISIBLE else View.GONE
         histogramButton.text = if (histogramEnabled) "HISTOGRAMA  •  ON" else "HISTOGRAMA  •  OFF"
+    }
+
+
+    private fun toggleTimecode() {
+        timecodeEnabled = !timecodeEnabled
+        timecodeButton.text = if (timecodeEnabled) "TIMECODE  •  ON" else "TIMECODE  •  OFF"
+        if (!isRecording) statusText.text = if (timecodeEnabled) "TIMECODE PRONTO" else "CÂMERA PRONTA"
+    }
+
+    private fun formatTimecode(durationNanos: Long): String {
+        val totalFrames = (durationNanos.coerceAtLeast(0L) * 30L) / 1_000_000_000L
+        val frames = totalFrames % 30L
+        val totalSeconds = totalFrames / 30L
+        val seconds = totalSeconds % 60L
+        val minutes = (totalSeconds / 60L) % 60L
+        val hours = totalSeconds / 3600L
+        return "%02d:%02d:%02d:%02d".format(Locale.US, hours, minutes, seconds, frames)
+    }
+
+    private fun showTakeMetadataDialog() {
+        val prefs = getSharedPreferences("camera_preferences", MODE_PRIVATE)
+        val scene = EditText(this).apply { hint = "Cena (ex.: 01)"; setText(prefs.getString("take_scene", sceneName)) }
+        val shot = EditText(this).apply { hint = "Plano (ex.: A)"; setText(prefs.getString("take_shot", shotName)) }
+        val take = EditText(this).apply { hint = "Take (ex.: 01)"; setText(prefs.getString("take_number", takeNumber)) }
+        val notes = EditText(this).apply {
+            hint = "Observações do take"
+            minLines = 2
+            setText(prefs.getString("take_notes", takeNotes))
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(scene)
+            addView(shot)
+            addView(take)
+            addView(notes)
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Metadados da gravação")
+            .setView(content)
+            .setNegativeButton("CANCELAR", null)
+            .setPositiveButton("SALVAR") { _, _ ->
+                sceneName = scene.text.toString().trim().ifBlank { "01" }
+                shotName = shot.text.toString().trim().ifBlank { "A" }
+                takeNumber = take.text.toString().trim().ifBlank { "01" }
+                takeNotes = notes.text.toString().trim()
+                prefs.edit()
+                    .putString("take_scene", sceneName)
+                    .putString("take_shot", shotName)
+                    .putString("take_number", takeNumber)
+                    .putString("take_notes", takeNotes)
+                    .apply()
+                Toast.makeText(this, "Metadados do take salvos.", Toast.LENGTH_SHORT).show()
+            }
+            .show()
+    }
+
+    private fun showPresetDialog() {
+        val prefs = getSharedPreferences("camera_preferences", MODE_PRIVATE)
+        val names = prefs.getStringSet("preset_names", emptySet())?.toList()?.sorted() ?: emptyList()
+        val options = listOf("＋  Salvar configuração atual") + names
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Presets da câmera")
+            .setItems(options.toTypedArray()) { _, which ->
+                if (which == 0) saveCurrentPreset()
+                else loadPreset(names[which - 1])
+            }
+            .setNegativeButton("FECHAR", null)
+            .show()
+    }
+
+    private fun saveCurrentPreset() {
+        val input = EditText(this).apply { hint = "Nome do preset" }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Salvar preset")
+            .setView(input)
+            .setNegativeButton("CANCELAR", null)
+            .setPositiveButton("SALVAR") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isBlank()) {
+                    Toast.makeText(this, "Informe um nome para o preset.", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                val prefs = getSharedPreferences("camera_preferences", MODE_PRIVATE)
+                val names = (prefs.getStringSet("preset_names", emptySet()) ?: emptySet()).toMutableSet()
+                names.add(name)
+                prefs.edit()
+                    .putStringSet("preset_names", names)
+                    .putString("preset_$name", "${selectedQuality.name}|${selectedWhiteBalance}")
+                    .apply()
+                Toast.makeText(this, "Preset '$name' salvo.", Toast.LENGTH_SHORT).show()
+            }
+            .show()
+    }
+
+    private fun loadPreset(name: String) {
+        val prefs = getSharedPreferences("camera_preferences", MODE_PRIVATE)
+        val values = prefs.getString("preset_$name", null)?.split("|") ?: return
+        try {
+            selectedQuality = Quality.valueOf(values[0])
+            selectedWhiteBalance = values.getOrNull(1)?.toIntOrNull() ?: CaptureRequest.CONTROL_AWB_MODE_AUTO
+            qualityButton.text = qualityName(selectedQuality)
+            whiteBalanceButton.text = "WB  PRESET"
+            applyCameraControls()
+            if (!isRecording) bindCamera()
+            Toast.makeText(this, "Preset '$name' aplicado.", Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            Toast.makeText(this, "Não foi possível carregar este preset.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showRecordingGallery() {
+        val projection = arrayOf(
+            MediaStore.Video.Media._ID,
+            MediaStore.Video.Media.DISPLAY_NAME,
+            MediaStore.Video.Media.DATE_ADDED
+        )
+        val selection: String?
+        val selectionArgs: Array<String>?
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            selection = "${MediaStore.Video.Media.RELATIVE_PATH} = ?"
+            selectionArgs = arrayOf("Movies/AG Cinema Camera/")
+        } else {
+            selection = null
+            selectionArgs = null
+        }
+        val items = mutableListOf<Pair<String, android.net.Uri>>()
+        try {
+            contentResolver.query(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                selection,
+                selectionArgs,
+                "${MediaStore.Video.Media.DATE_ADDED} DESC"
+            )?.use { cursor ->
+                val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
+                val nameColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
+                while (cursor.moveToNext() && items.size < 100) {
+                    val id = cursor.getLong(idColumn)
+                    val name = cursor.getString(nameColumn) ?: "Vídeo"
+                    val uri = android.content.ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id)
+                    items.add(name to uri)
+                }
+            }
+        } catch (_: Exception) {
+            Toast.makeText(this, "Não foi possível abrir a galeria.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (items.isEmpty()) {
+            Toast.makeText(this, "Ainda não há gravações nesta pasta.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("AG Cinema • Gravações")
+            .setItems(items.map { it.first }.toTypedArray()) { _, which ->
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(items[which].second, "video/mp4")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                try {
+                    startActivity(intent)
+                } catch (_: Exception) {
+                    Toast.makeText(this, "Nenhum reprodutor de vídeo disponível.", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("FECHAR", null)
+            .show()
     }
 
     override fun onDestroy() {
@@ -625,11 +812,15 @@ class MainActivity : ComponentActivity() {
             return
         }
         val capture = videoCapture ?: return
-        val name = "AGC_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.mp4"
+        val name = "AGC_S${sceneName.replace(Regex("[^A-Za-z0-9_-]"), "_")}_P${shotName.replace(Regex("[^A-Za-z0-9_-]"), "_")}_T${takeNumber.replace(Regex("[^A-Za-z0-9_-]"), "_")}_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.mp4"
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
             put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/AG Cinema Camera")
+            val safeScene = sceneName.replace(Regex("[^A-Za-z0-9_-]"), "_")
+            val safeShot = shotName.replace(Regex("[^A-Za-z0-9_-]"), "_")
+            val safeTake = takeNumber.replace(Regex("[^A-Za-z0-9_-]"), "_")
+            put(MediaStore.Video.Media.DESCRIPTION, "Cena: $sceneName | Plano: $shotName | Take: $takeNumber | $takeNotes")
         }
         val output = MediaStoreOutputOptions.Builder(
             contentResolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI
@@ -652,7 +843,7 @@ class MainActivity : ComponentActivity() {
                 }
                 is VideoRecordEvent.Status -> {
                     val seconds = event.recordingStats.recordedDurationNanos / 1_000_000_000
-                    statusText.text = "● REC  %02d:%02d".format(seconds / 60, seconds % 60)
+                    statusText.text = if (timecodeEnabled) "● REC  ${formatTimecode(event.recordingStats.recordedDurationNanos)}" else "● REC  %02d:%02d".format(seconds / 60, seconds % 60)
                 }
                 is VideoRecordEvent.Finalize -> {
                     isRecording = false
