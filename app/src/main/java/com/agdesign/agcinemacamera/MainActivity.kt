@@ -4,7 +4,8 @@ import android.Manifest
 import android.content.ContentValues
 import android.content.pm.PackageManager
 import android.graphics.Color
-import android.hardware.camera2.CameraCharacteristics\nimport android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CaptureRequest
 import android.os.Bundle
 import android.provider.MediaStore
 import android.view.Gravity
@@ -12,7 +13,8 @@ import android.view.View
 import android.widget.*
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.camera.camera2.interop.Camera2CameraInfo\nimport androidx.camera.camera2.interop.Camera2CameraControl
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
@@ -31,7 +33,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var statusText: TextView
     private lateinit var recordingFrame: View
     private lateinit var isoLabel: TextView
-    private lateinit var shutterLabel: TextView\n    private lateinit var focusLabel: TextView\n    private var focusProgress = 0
+    private lateinit var shutterLabel: TextView
+    private lateinit var focusLabel: TextView
+    private var focusProgress = 0
     private var videoCapture: VideoCapture<Recorder>? = null
     private var activeRecording: Recording? = null
     private var camera: Camera? = null
@@ -123,6 +127,22 @@ class MainActivity : ComponentActivity() {
         row.addView(shutterCol, LinearLayout.LayoutParams(0, -2, 1f))
         panel.addView(row)
 
+        val focusRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val focusCol = controlColumn("FOCO MANUAL / AUTO")
+        focusLabel = valueLabel("FOCO AUTO")
+        focusCol.addView(focusLabel)
+        focusCol.addView(SeekBar(this).apply {
+            max = 100
+            progress = 0
+            setOnSeekBarChangeListener(seek { p ->
+                focusProgress = p
+                focusLabel.text = if (p == 0) "FOCO AUTO" else "FOCO MANUAL  •  $p%"
+                applyFocus()
+            })
+        })
+        focusRow.addView(focusCol, LinearLayout.LayoutParams(-1, -2, 1f))
+        panel.addView(focusRow)
+
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val wb = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
@@ -147,7 +167,7 @@ class MainActivity : ComponentActivity() {
         recordButton = Button(this).apply { text = "● REC"; setOnClickListener { toggleRecording() } }
         actions.addView(recordButton)
         panel.addView(actions)
-        root.addView(panel, FrameLayout.LayoutParams(-1, dp(160), Gravity.BOTTOM))
+        root.addView(panel, FrameLayout.LayoutParams(-1, dp(210), Gravity.BOTTOM))
         setContentView(root)
     }
 
