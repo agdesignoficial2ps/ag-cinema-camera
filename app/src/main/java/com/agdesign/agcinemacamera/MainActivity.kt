@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.ContentValues
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CaptureRequest
 import android.os.Bundle
 import android.provider.MediaStore
 import android.view.Gravity
@@ -18,6 +20,9 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
+import androidx.camera.camera2.interop.Camera2CameraControl
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.Preview
@@ -48,6 +53,10 @@ class MainActivity : ComponentActivity() {
     private lateinit var zoomLabel: TextView
     private lateinit var exposureLabel: TextView
     private lateinit var recordingFrame: View
+    private lateinit var isoLabel: TextView
+    private lateinit var shutterButton: TextView
+    private lateinit var whiteBalanceButton: TextView
+    private lateinit var autoExposureButton: TextView
 
     private var camera: Camera? = null
     private var cameraProvider: ProcessCameraProvider? = null
@@ -59,6 +68,14 @@ class MainActivity : ComponentActivity() {
     private var selectedQuality = Quality.FHD
     private var exposureMin = 0
     private var exposureMax = 0
+    private var isoMin = 0
+    private var isoMax = 0
+    private var exposureTimeMinNs = 0L
+    private var exposureTimeMaxNs = 0L
+    private var manualExposureEnabled = false
+    private var selectedIso = 200
+    private var selectedExposureTimeNs = 16_666_667L
+    private var selectedWhiteBalance = CaptureRequest.CONTROL_AWB_MODE_AUTO
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -188,6 +205,44 @@ class MainActivity : ComponentActivity() {
             })
         }
         settingsPanel.addView(exposure, LinearLayout.LayoutParams(-1, dp(28)))
+
+        // Controles manuais Camera2: só são ativados quando o sensor declara suporte.
+        isoLabel = makeText("ISO 200  •  AUTOMÁTICO", 10f, Color.WHITE)
+        settingsPanel.addView(isoLabel)
+        val iso = SeekBar(this).apply {
+            max = 100
+            progress = 35
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (fromUser) {
+                        if (!manualExposureEnabled) manualExposureEnabled = true
+                        val min = isoMin.takeIf { it > 0 } ?: 100
+                        val maxValue = isoMax.takeIf { it > min } ?: 1600
+                        selectedIso = (min + (maxValue - min) * progress / 100f).toInt()
+                        applyCameraControls()
+                    }
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            })
+        }
+        settingsPanel.addView(iso, LinearLayout.LayoutParams(-1, dp(26)))
+
+        shutterButton = makeButton("OBTURADOR  1/60") { cycleShutter() }
+        settingsPanel.addView(shutterButton, LinearLayout.LayoutParams(-1, dp(30)).apply {
+            topMargin = dp(4)
+        })
+        whiteBalanceButton = makeButton("WB  AUTOMÁTICO") { showWhiteBalancePicker() }
+        settingsPanel.addView(whiteBalanceButton, LinearLayout.LayoutParams(-1, dp(30)).apply {
+            topMargin = dp(4)
+        })
+        autoExposureButton = makeButton("VOLTAR AO AUTOMÁTICO") {
+            manualExposureEnabled = false
+            applyCameraControls()
+        }
+        settingsPanel.addView(autoExposureButton, LinearLayout.LayoutParams(-1, dp(30)).apply {
+            topMargin = dp(4)
+        })
         root.addView(settingsPanel, FrameLayout.LayoutParams(dp(250), -2, Gravity.END or Gravity.CENTER_VERTICAL).apply {
             setMargins(0, 0, dp(10), dp(4))
         })
@@ -262,6 +317,29 @@ class MainActivity : ComponentActivity() {
             val range = camera?.cameraInfo?.exposureState?.exposureCompensationRange
             exposureMin = range?.lower ?: 0
             exposureMax = range?.upper ?: 0
+            val cameraInfo = camera?.cameraInfo
+            val isoRange = cameraInfo?.let {
+                Camera2CameraInfo.from(it).getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
+            }
+            val exposureRange = cameraInfo?.let {
+                Camera2CameraInfo.from(it).getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+            }
+            isoMin = isoRange?.lower ?: 0
+            isoMax = isoRange?.upper ?: 0
+            exposureTimeMinNs = exposureRange?.lower ?: 0L
+            exposureTimeMaxNs = exposureRange?.upper ?: 0L
+            manualExposureEnabled = false
+            selectedIso = if (isoMin > 0) isoMin.coerceAtMost(200).coerceAtLeast(isoMin) else 200
+            selectedExposureTimeNs = 16_666_667L.coerceIn(
+                exposureTimeMinNs.takeIf { it > 0L } ?: 1L,
+                exposureTimeMaxNs.takeIf { it > 0L } ?: Long.MAX_VALUE
+            )
+            isoLabel.text = if (isoMin > 0 && isoMax >= isoMin) {
+                "ISO $selectedIso  •  MANUAL DISPONÍVEL"
+            } else "ISO MANUAL NÃO SUPORTADO NESTA CÂMERA"
+            shutterButton.isEnabled = exposureTimeMinNs > 0L && exposureTimeMaxNs >= exposureTimeMinNs
+            autoExposureButton.isEnabled = true
+            applyCameraControls()
             torchEnabled = false
             torchButton.text = "FLASH OFF"
             lensButton.text = if (useFrontCamera) "FRONTAL" else "TRASEIRA"
@@ -271,6 +349,73 @@ class MainActivity : ComponentActivity() {
             statusText.text = "FALHA AO ABRIR CÂMERA"
             Toast.makeText(this, e.localizedMessage ?: "Erro ao iniciar câmera", Toast.LENGTH_LONG).show()
         }
+    }
+
+    private fun applyCameraControls() {
+        val activeCamera = camera ?: return
+        try {
+            val builder = CaptureRequestOptions.Builder()
+                .setCaptureRequestOption(
+                    CaptureRequest.CONTROL_AE_MODE,
+                    if (manualExposureEnabled && isoMin > 0 && exposureTimeMinNs > 0L)
+                        CaptureRequest.CONTROL_AE_MODE_OFF else CaptureRequest.CONTROL_AE_MODE_ON
+                )
+                .setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, selectedWhiteBalance)
+
+            if (manualExposureEnabled && isoMin > 0 && exposureTimeMinNs > 0L) {
+                selectedIso = selectedIso.coerceIn(isoMin, isoMax)
+                selectedExposureTimeNs = selectedExposureTimeNs.coerceIn(exposureTimeMinNs, exposureTimeMaxNs)
+                builder.setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, selectedIso)
+                builder.setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, selectedExposureTimeNs)
+                isoLabel.text = "ISO $selectedIso  •  MANUAL"
+                autoExposureButton.text = "VOLTAR AO AUTOMÁTICO"
+            } else {
+                isoLabel.text = if (isoMin > 0) "ISO AUTO  •  SENSOR DISPONÍVEL" else "ISO MANUAL NÃO SUPORTADO"
+            }
+            Camera2CameraControl.from(activeCamera.cameraControl)
+                .setCaptureRequestOptions(builder.build())
+        } catch (e: Exception) {
+            Toast.makeText(this, "Este controle não é compatível com esta câmera.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun cycleShutter() {
+        if (exposureTimeMinNs <= 0L || exposureTimeMaxNs < exposureTimeMinNs) {
+            Toast.makeText(this, "Obturador manual não suportado nesta lente.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val choices = listOf(
+            1_000_000_000L to "1s", 500_000_000L to "1/2", 250_000_000L to "1/4",
+            125_000_000L to "1/8", 60_000_000L to "1/16", 33_333_333L to "1/30",
+            16_666_667L to "1/60", 8_333_333L to "1/120", 4_000_000L to "1/250",
+            2_000_000L to "1/500", 1_000_000L to "1/1000"
+        ).filter { it.first in exposureTimeMinNs..exposureTimeMaxNs }
+        if (choices.isEmpty()) return
+        val next = (choices.indexOfFirst { it.first == selectedExposureTimeNs }.let { if (it < 0) -1 else it } + 1) % choices.size
+        selectedExposureTimeNs = choices[next].first
+        shutterButton.text = "OBTURADOR  ${choices[next].second}"
+        manualExposureEnabled = true
+        applyCameraControls()
+    }
+
+    private fun showWhiteBalancePicker() {
+        val labels = arrayOf("Automático", "Luz do dia", "Nublado", "Sombra", "Fluorescente", "Incandescente")
+        val modes = intArrayOf(
+            CaptureRequest.CONTROL_AWB_MODE_AUTO,
+            CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT,
+            CaptureRequest.CONTROL_AWB_MODE_CLOUDY_DAYLIGHT,
+            CaptureRequest.CONTROL_AWB_MODE_SHADE,
+            CaptureRequest.CONTROL_AWB_MODE_FLUORESCENT,
+            CaptureRequest.CONTROL_AWB_MODE_INCANDESCENT
+        )
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Balanço de branco")
+            .setItems(labels) { _, which ->
+                selectedWhiteBalance = modes[which]
+                whiteBalanceButton.text = "WB  ${labels[which].uppercase(Locale.getDefault())}"
+                applyCameraControls()
+            }
+            .show()
     }
 
     private fun setZoom(progress: Int) {
