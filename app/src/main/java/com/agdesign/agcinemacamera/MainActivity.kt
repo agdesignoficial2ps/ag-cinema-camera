@@ -78,6 +78,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var metadataButton: TextView
     private lateinit var presetButton: TextView
     private lateinit var galleryButton: TextView
+    private lateinit var hudTopText: TextView
+    private lateinit var hudBottomText: TextView
+    private lateinit var hudTimerText: TextView
     private lateinit var guideOverlay: FrameGuideOverlay
     private lateinit var histogramOverlay: HistogramOverlay
     private lateinit var processedPreview: ImageView
@@ -216,6 +219,25 @@ class MainActivity : ComponentActivity() {
         top.addView(statusText, LinearLayout.LayoutParams(0, -1, 1f))
         root.addView(top, FrameLayout.LayoutParams(-1, dp(34), Gravity.TOP))
 
+        hudTopText = makeText("LENTE TRASEIRA  |  FPS AUTO  |  SHUTTER AUTO  |  IRIS N/D", 9f, Color.WHITE).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(8), 0, dp(8), 0)
+            background = panelBackground(0xA8101318.toInt(), dp(6))
+            typeface = android.graphics.Typeface.MONOSPACE
+        }
+        root.addView(hudTopText, FrameLayout.LayoutParams(-1, dp(28), Gravity.TOP).apply {
+            setMargins(dp(8), dp(38), dp(8), 0)
+        })
+        hudTimerText = makeText("00:00:00", 17f, Color.WHITE).apply {
+            gravity = Gravity.CENTER
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            background = panelBackground(0xA8101318.toInt(), dp(7))
+        }
+        root.addView(hudTimerText, FrameLayout.LayoutParams(-2, dp(34), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+            topMargin = dp(72)
+        })
+
         // Comandos essenciais ficam em uma faixa compacta na parte inferior.
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -245,6 +267,16 @@ class MainActivity : ComponentActivity() {
             setMargins(dp(3), 0, dp(2), 0)
         })
         root.addView(bottom, FrameLayout.LayoutParams(-1, dp(50), Gravity.BOTTOM))
+
+        hudBottomText = makeText("ISO AUTO  |  WB AUTO  |  EXP 0 EV\nFHD  |  MP4  |  AUDIO PRONTO  |  ARMAZENAMENTO", 9f, Color.WHITE).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(5), dp(8), dp(5))
+            background = panelBackground(0xB8101318.toInt(), dp(6))
+            typeface = android.graphics.Typeface.MONOSPACE
+        }
+        root.addView(hudBottomText, FrameLayout.LayoutParams(-1, dp(48), Gravity.BOTTOM).apply {
+            setMargins(dp(8), 0, dp(8), dp(54))
+        })
 
         // Ajustes ficam recolhidos por padrão e só ocupam espaço quando solicitados.
         settingsPanel = LinearLayout(this).apply {
@@ -919,6 +951,7 @@ class MainActivity : ComponentActivity() {
             when (event) {
                 is VideoRecordEvent.Start -> {
                     isRecording = true
+                    hudTimerText.text = "00:00:00"
                     recordingFrame.visibility = View.VISIBLE
                     recordButton.text = "■  PARAR"
                     statusText.text = "● REC"
@@ -927,6 +960,7 @@ class MainActivity : ComponentActivity() {
                 }
                 is VideoRecordEvent.Status -> {
                     val seconds = event.recordingStats.recordedDurationNanos / 1_000_000_000
+                    hudTimerText.text = "%02d:%02d:%02d".format(seconds / 3600, (seconds / 60) % 60, seconds % 60)
                     statusText.text = if (timecodeEnabled) "● REC  ${formatTimecode(event.recordingStats.recordedDurationNanos)}" else "● REC  %02d:%02d".format(seconds / 60, seconds % 60)
                 }
                 is VideoRecordEvent.Finalize -> {
