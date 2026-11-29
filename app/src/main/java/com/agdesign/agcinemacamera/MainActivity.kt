@@ -3,6 +3,8 @@ package com.agdesign.agcinemacamera
 import android.Manifest
 import android.content.ContentValues
 import android.content.pm.PackageManager
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Color
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
@@ -57,6 +59,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var shutterButton: TextView
     private lateinit var whiteBalanceButton: TextView
     private lateinit var autoExposureButton: TextView
+    private lateinit var orientationButton: TextView
 
     private var camera: Camera? = null
     private var cameraProvider: ProcessCameraProvider? = null
@@ -85,6 +88,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        applySavedOrientation()
         buildInterface()
         if (hasPermissions()) startCamera()
         else permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
@@ -236,6 +240,12 @@ class MainActivity : ComponentActivity() {
         settingsPanel.addView(whiteBalanceButton, LinearLayout.LayoutParams(-1, dp(30)).apply {
             topMargin = dp(4)
         })
+        orientationButton = makeButton("ORIENTAÇÃO  •  AUTOMÁTICA") { cycleOrientationMode() }
+        settingsPanel.addView(orientationButton, LinearLayout.LayoutParams(-1, dp(30)).apply {
+            topMargin = dp(4)
+        })
+        updateOrientationLabel()
+
         autoExposureButton = makeButton("VOLTAR AO AUTOMÁTICO") {
             manualExposureEnabled = false
             applyCameraControls()
@@ -243,9 +253,17 @@ class MainActivity : ComponentActivity() {
         settingsPanel.addView(autoExposureButton, LinearLayout.LayoutParams(-1, dp(30)).apply {
             topMargin = dp(4)
         })
-        root.addView(settingsPanel, FrameLayout.LayoutParams(dp(250), -2, Gravity.END or Gravity.CENTER_VERTICAL).apply {
-            setMargins(0, 0, dp(10), dp(4))
-        })
+        val portrait = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+        val settingsParams = if (portrait) {
+            FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
+                setMargins(dp(10), 0, dp(10), dp(58))
+            }
+        } else {
+            FrameLayout.LayoutParams(dp(250), -2, Gravity.END or Gravity.CENTER_VERTICAL).apply {
+                setMargins(0, dp(40), dp(10), dp(54))
+            }
+        }
+        root.addView(settingsPanel, settingsParams)
 
         previewView.setOnTouchListener { _, event ->
             if (event.action == MotionEvent.ACTION_UP) focusAt(event.x, event.y)
@@ -255,6 +273,42 @@ class MainActivity : ComponentActivity() {
     }
 
     private lateinit var settingsPanel: LinearLayout
+
+    // 0 = automático, 1 = vertical, 2 = horizontal.
+    private fun applySavedOrientation() {
+        val mode = getSharedPreferences("camera_preferences", MODE_PRIVATE).getInt("orientation_mode", 0)
+        requestedOrientation = when (mode) {
+            1 -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            2 -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+
+    private fun cycleOrientationMode() {
+        val prefs = getSharedPreferences("camera_preferences", MODE_PRIVATE)
+        val next = (prefs.getInt("orientation_mode", 0) + 1) % 3
+        prefs.edit().putInt("orientation_mode", next).apply()
+        applySavedOrientation()
+        updateOrientationLabel()
+        val message = when (next) {
+            1 -> "Orientação vertical"
+            2 -> "Orientação horizontal"
+            else -> "Orientação automática"
+        }
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun updateOrientationLabel() {
+        if (!::orientationButton.isInitialized) return
+        val mode = getSharedPreferences("camera_preferences", MODE_PRIVATE).getInt("orientation_mode", 0)
+        val label = when (mode) {
+            1 -> "VERTICAL"
+            2 -> "HORIZONTAL"
+            else -> "AUTOMÁTICA"
+        }
+        orientationButton.text = "ORIENTAÇÃO  •  $label"
+    }
+
 
     private fun makeText(value: String, size: Float, color: Int) = TextView(this).apply {
         text = value
