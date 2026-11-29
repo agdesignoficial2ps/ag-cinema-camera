@@ -289,6 +289,20 @@ class MainActivity : ComponentActivity() {
         settingsPanel.addView(presetButton, LinearLayout.LayoutParams(-1, dp(30)).apply { topMargin = dp(4) })
         galleryButton = makeButton("GALERIA DE GRAVAÇÕES") { showRecordingGallery() }
         settingsPanel.addView(galleryButton, LinearLayout.LayoutParams(-1, dp(30)).apply { topMargin = dp(4) })
+        lutButton = makeButton("LUT 3D  •  IMPORTAR") {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("LUT 3D")
+                .setItems(arrayOf("Importar arquivo .CUBE", if (lutEnabled) "Desativar LUT" else "Ativar LUT")) { _, which ->
+                    if (which == 0) lutPicker.launch(arrayOf("*/*"))
+                    else {
+                        lutEnabled = !lutEnabled && activeLut != null
+                        lutButton.text = if (lutEnabled) "LUT 3D  •  ON" else "LUT 3D  •  OFF"
+                    }
+                }.show()
+        }
+        settingsPanel.addView(lutButton, LinearLayout.LayoutParams(-1, dp(30)).apply { topMargin = dp(4) })
+        assistButton = makeButton("ASSISTÊNCIA  •  OFF") { cycleAssistMode() }
+        settingsPanel.addView(assistButton, LinearLayout.LayoutParams(-1, dp(30)).apply { topMargin = dp(4) })
 
         autoExposureButton = makeButton("VOLTAR AO AUTOMÁTICO") {
             manualExposureEnabled = false
@@ -410,10 +424,31 @@ class MainActivity : ComponentActivity() {
             if (samples > 0) runOnUiThread {
                 if (::histogramOverlay.isInitialized && histogramEnabled) histogramOverlay.setHistogram(bins)
             }
+            if (lutEnabled || assistMode != 0) {
+                val bitmap = CinemaFrameProcessor.render(image, if (lutEnabled) activeLut else null, assistMode)
+                runOnUiThread {
+                    if (::processedPreview.isInitialized) {
+                        processedPreview.setImageBitmap(bitmap)
+                        processedPreview.visibility = View.VISIBLE
+                    }
+                }
+            } else {
+                runOnUiThread { if (::processedPreview.isInitialized) processedPreview.visibility = View.GONE }
+            }
         } catch (_: Exception) {
-            // Ignore an occasional frame that cannot be sampled; the analyzer must keep running.
+            // Ignore occasional frames that cannot be processed.
         } finally {
             image.close()
+        }
+    }
+
+    private fun cycleAssistMode() {
+        assistMode = (assistMode + 1) % 4
+        assistButton.text = when (assistMode) {
+            1 -> "ZEBRA  •  ON"
+            2 -> "FOCUS PEAKING  •  ON"
+            3 -> "FALSE COLOR  •  ON"
+            else -> "ASSISTÊNCIA  •  OFF"
         }
     }
 
